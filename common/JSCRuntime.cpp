@@ -6,6 +6,7 @@
  */
 
 #include "JSCRuntime.h"
+#include "JSCSafeSourceURL.h"
 
 #include <JavaScriptCore/JavaScript.h>
 #include <jsi/jsilib.h>
@@ -456,7 +457,15 @@ jsi::Value JSCRuntime::evaluateJavaScript(
   JSStringRef sourceRef = JSStringCreateWithUTF8CString(tmp.c_str());
   JSStringRef sourceURLRef = nullptr;
   if (!sourceURL.empty()) {
+#if defined(__APPLE__)
+    // The system JavaScriptCore drops the query string of source URLs in
+    // stack traces, which dev servers need for symbolication. jsc-android
+    // predates that change and keeps it, so the URL is passed through there.
+    std::string engineURL = detail::toJSCSafeSourceURL(sourceURL);
+    sourceURLRef = JSStringCreateWithUTF8CString(engineURL.c_str());
+#else
     sourceURLRef = JSStringCreateWithUTF8CString(sourceURL.c_str());
+#endif
   }
   JSValueRef exc = nullptr;
   JSValueRef res =
