@@ -1245,9 +1245,41 @@ jsi::Function JSCRuntime::createFunctionFromHostFunction(
     }
 
     static JSValueRef makeError(JSCRuntime& rt, const std::string& desc) {
+      return makeError(rt, "Error", desc);
+    }
+
+    static JSValueRef makeError(
+        JSCRuntime& rt,
+        const char* errorType,
+        const std::string& desc) {
       jsi::Value value =
-          rt.global().getPropertyAsFunction(rt, "Error").call(rt, desc);
+          rt.global().getPropertyAsFunction(rt, errorType).call(rt, desc);
       return rt.valueRef(value);
+    }
+
+    // Like Hermes, a host function called with `new` gets an undefined
+    // `this` and must create and return its own object.
+    static JSObjectRef construct(
+        JSContextRef ctx,
+        JSObjectRef constructor,
+        size_t argumentCount,
+        const JSValueRef arguments[],
+        JSValueRef* exception) {
+      JSValueRef res =
+          call(ctx, constructor, nullptr, argumentCount, arguments, exception);
+      if (*exception) {
+        return nullptr;
+      }
+      if (!JSValueIsObject(ctx, res)) {
+        HostFunctionMetadata* metadata =
+            static_cast<HostFunctionMetadata*>(JSObjectGetPrivate(constructor));
+        *exception = makeError(
+            *metadata->runtime,
+            "TypeError",
+            "HostFunction constructor must return an object");
+        return nullptr;
+      }
+      return JSValueToObject(ctx, res, exception);
     }
 
     static JSValueRef call(
@@ -1277,7 +1309,9 @@ jsi::Function JSCRuntime::createFunctionFromHostFunction(
         args = stackArgs;
       }
       JSValueRef res;
-      jsi::Value thisVal(rt.createObject(thisObject));
+      jsi::Value thisVal = thisObject
+          ? jsi::Value(rt.createObject(thisObject))
+          : jsi::Value::undefined();
       try {
         res = rt.valueRef(
             metadata->hostFunction_(rt, thisVal, args, argumentCount));
@@ -1331,6 +1365,7 @@ jsi::Function JSCRuntime::createFunctionFromHostFunction(
     functionClass.initialize = HostFunctionMetadata::initialize;
     functionClass.finalize = HostFunctionMetadata::finalize;
     functionClass.callAsFunction = HostFunctionMetadata::call;
+    functionClass.callAsConstructor = HostFunctionMetadata::construct;
 
     hostFunctionClass = JSClassCreate(&functionClass);
   });
